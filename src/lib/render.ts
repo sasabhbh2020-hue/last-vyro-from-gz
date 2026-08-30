@@ -298,6 +298,25 @@ export function renderPage(bundle: ContentBundle, lang: Lang): string {
               .join('\n')}
           </div>
 
+          <div class="feedback-identity-row">
+            <input
+              type="text"
+              id="feedback-name"
+              class="feedback-input"
+              placeholder="${T('feedback', 'name_placeholder', 'Your name (optional)')}"
+              maxlength="200"
+              autocomplete="name"
+            />
+            <input
+              type="text"
+              id="feedback-contact"
+              class="feedback-input"
+              placeholder="${T('feedback', 'email_placeholder', 'Email or phone (optional)')}"
+              maxlength="200"
+              autocomplete="email"
+            />
+          </div>
+
           <textarea
             id="feedback-message"
             class="feedback-textarea"
@@ -341,6 +360,44 @@ export function renderPage(bundle: ContentBundle, lang: Lang): string {
             <i class="fa-solid fa-envelope"></i> ${T('contact', 'btn_email', 'Email Us')}
           </a>
         </div>
+
+        <form class="contact-form reveal" id="contact-form">
+          <h3 class="contact-form-title">${T('contact', 'form_title', 'Send us a message')}</h3>
+          <div class="contact-form-row">
+            <input
+              type="text"
+              id="contact-name"
+              class="feedback-input"
+              placeholder="${T('contact', 'name_placeholder', 'Your name')}"
+              maxlength="200"
+              autocomplete="name"
+              required
+            />
+            <input
+              type="text"
+              id="contact-emailphone"
+              class="feedback-input"
+              placeholder="${T('contact', 'email_placeholder', 'Email or phone number')}"
+              maxlength="200"
+              autocomplete="email"
+              required
+            />
+          </div>
+          <textarea
+            id="contact-message"
+            class="feedback-textarea"
+            placeholder="${T('contact', 'message_placeholder', 'Tell us about your project...')}"
+            rows="4"
+            maxlength="4000"
+            required
+          ></textarea>
+          <div class="feedback-submit-row">
+            <button type="submit" class="btn btn-primary" id="contact-submit-btn">
+              <i class="fa-solid fa-paper-plane"></i> ${T('contact', 'btn_submit', 'Send Message')}
+            </button>
+            <p class="feedback-thanks" id="contact-thanks" hidden>${T('contact', 'thanks')}</p>
+          </div>
+        </form>
       </div>
     </section>
   </main>

@@ -29,6 +29,13 @@
   - Submits to the backend and shows a thank-you confirmation.
 - Responsive navigation, mobile hamburger menu, smooth scrolling, scroll-reveal animations, sticky/blurred header, basic SEO (meta/OG tags, hreflang alternates for en/ar).
 
+### 📬 Contact Form + Google Sheet Sync
+- A new **"Send us a message"** form was added to the Contact section (Name, Email/Phone, Message) alongside the existing WhatsApp/Email buttons — nothing existing was removed or restyled.
+- Both the **Contact form** and the **Feedback widget** (which now also has optional Name / Email-Phone fields) save every submission to D1 first (source of truth), then forward it in the background to a **Google Apps Script Web App webhook** which appends a row to a Google Sheet with: Name, Email/Phone, Message, Rating/Emoji, Date & Time.
+- **Security**: the webhook URL is stored server-side only as the `GAS_WEBHOOK_URL` binding (`.dev.vars` locally, `wrangler secret put GAS_WEBHOOK_URL` in production) — it is never sent to the browser or embedded in any frontend JS/HTML.
+- **Reliability**: sheet sync is fire-and-forget (`c.executionCtx.waitUntil`) and never blocks or fails the visitor's submission. Every row's sync status (`sheet_synced`) is tracked in D1 and visible in the Admin Dashboard, with a **"Retry sync"** button on any unsynced row.
+- **Response validation**: a webhook response is only accepted as a success if it returns `Content-Type: application/json` with an explicit success flag — Google's own HTML error pages (e.g. permission/deployment errors) return HTTP 200 but are correctly detected and rejected, so failures are never silently marked as delivered.
+
 ### 🔐 Admin Dashboard (`/admin`)
 A full single-page app (vanilla JS, no framework) for managing the entire site without touching code:
 - **Secure login** — JWT session in an httpOnly cookie, PBKDF2-hashed password (Web Crypto, Workers-compatible), 8-hour session.
@@ -51,6 +58,7 @@ A full single-page app (vanilla JS, no framework) for managing the entire site w
 | GET | `/api/content` | Public JSON bundle of all bilingual content, projects, services, process steps, why-highlights, social links, settings. |
 | POST | `/api/feedback` | Submit feedback. Body: `{ message, emoji, lang, voiceR2Key?, voiceUrl? }`. |
 | POST | `/api/feedback/voice` | Upload a voice recording blob (multipart, ≤5MB) → returns `{ r2Key, url }` to attach to a feedback submission. |
+| POST | `/api/contact` | Submit the Contact form. Body: `{ name, emailPhone, message, lang }`. Saved to D1 and forwarded to the Google Sheet webhook in the background. |
 
 ### Admin (all require an authenticated session cookie, see Auth below)
 | Method | Path | Description |
@@ -68,6 +76,9 @@ A full single-page app (vanilla JS, no framework) for managing the entire site w
 | GET/PUT | `/api/admin/settings`, `/api/admin/settings/:key` | Site settings (upsert). |
 | GET/POST/DELETE | `/api/admin/media[/upload][/:id]` | Media library: list, upload (multipart, ≤10MB, image/audio), delete (also removes from R2). |
 | GET/PUT/DELETE | `/api/admin/feedback[/:id/status][/:id]` | List feedback, update status (new/read/archived), delete (also removes voice recording from R2 if present). |
+| POST | `/api/admin/feedback/:id/resync` | Manually retry forwarding a feedback row to the Google Sheet. |
+| GET/PUT/DELETE | `/api/admin/contact[/:id/status][/:id]` | List Contact form messages, update status (new/read/archived), delete. |
+| POST | `/api/admin/contact/:id/resync` | Manually retry forwarding a contact message to the Google Sheet. |
 | GET | `/admin`, `/admin/*` | Serves the Admin Dashboard SPA shell. |
 
 **Default admin credentials** (created by `seed.sql` — **change immediately after first login** via Settings → Change Password):
@@ -83,8 +94,10 @@ A full single-page app (vanilla JS, no framework) for managing the entire site w
   - `services`, `process_steps`, `why_highlights` — bilingual title(+text/icon), sort_order.
   - `social_links` — platform, label, url, icon, sort_order.
   - `media` — r2_key, url, filename, content_type, size_bytes, kind (image/audio), created_at.
-  - `feedback` — message, emoji, voice_r2_key, voice_url, lang, status (new/read/archived), created_at.
+  - `feedback` — message, emoji, voice_r2_key, voice_url, lang, status (new/read/archived), name, email_phone, sheet_synced, created_at.
+  - `contact_messages` — name, email_phone, message, lang, status (new/read/archived), sheet_synced, created_at.
   - `admin_users` — username, password_hash (PBKDF2, format `saltHex:hashHex`).
+- **External integration**: `GAS_WEBHOOK_URL` (server-side secret) — Google Apps Script Web App endpoint that mirrors every Contact/Feedback submission into a Google Sheet (Name, Email/Phone, Message, Rating/Emoji, Date & Time). See `src/lib/sheet-sync.ts`.
 - **Data flow**: `GET /` runs a server-side query against D1 (`getContentBundle`) and renders full HTML (`renderPage`) per request — no client-side content fetching needed for the public page. The Admin SPA fetches/mutates the same D1 tables via the `/api/admin/*` REST endpoints, protected by JWT-in-httpOnly-cookie auth (`hono/jwt`, HS256). Uploaded files (QR images, media library items, voice messages) are streamed to R2 and served back through `GET /media/*`.
 
 ## User Guide
@@ -104,6 +117,19 @@ A full single-page app (vanilla JS, no framework) for managing the entire site w
 4. Upload or replace images/QR codes/voice files via the Media tab or directly inside a Project's form.
 5. Review and manage visitor feedback (including playing back voice messages) in the Feedback tab.
 6. **Change the default password** in Settings before sharing the site publicly.
+
+## ⚠️ Action Required: Google Apps Script Webhook Permission Error
+The provided webhook URL (`https://script.google.com/macros/s/AKfycbzzvHae0lAudAHNjmNKQH64HFaj-_bRapbAGo9ZojHeMLkZns72FXv7_dTshz0z0Yyx/exec`) is **currently rejecting requests** with a Google-side error, independent of anything in this codebase:
+- `POST` → `"Error: You do not have permission to access the requested document."`
+- `GET` → `"Script function not found: doGet"`
+
+This means the Apps Script project needs to be fixed/redeployed on the Google side before rows will actually reach the Sheet:
+1. In the Apps Script editor, make sure there is a `doPost(e)` function that parses `JSON.parse(e.postData.contents)` and writes a row to the target Sheet.
+2. It must return JSON, e.g. `return ContentService.createTextOutput(JSON.stringify({ success: true })).setMimeType(ContentService.MimeType.JSON);` — an HTML response (even with HTTP 200) is treated as a failure by our sync check.
+3. Re-deploy via **Deploy → Manage deployments → Edit → New version**, with **Execute as: Me** and **Who has access: Anyone** (or "Anyone with Google account" if that fits your security needs).
+4. Complete the Google authorization prompt for the script to access the target Spreadsheet (this is almost always the cause of the "You do not have permission" error — the script was never authorized against the Sheet after being deployed/edited).
+
+**Nothing is lost in the meantime**: every Contact and Feedback submission is saved to Cloudflare D1 regardless of sheet sync outcome, visible and manageable from the Admin Dashboard's Contact Messages / Feedback tabs, each showing a "Not synced" badge with a **Retry sync** button — once the Apps Script is fixed, just click Retry sync on existing rows (new submissions will sync automatically).
 
 ## Features Not Yet Implemented
 - No production Cloudflare deploy yet (local D1/R2 only, via `wrangler --local`); production `database_id` in `wrangler.jsonc` is a placeholder pending `wrangler d1 create`.

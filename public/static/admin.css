@@ -240,6 +240,8 @@ button { font-family: inherit; }
 .badge-new { background: rgba(255,122,26,0.18); color: var(--orange-soft); }
 .badge-read { background: rgba(255,255,255,0.08); color: var(--text-dim); }
 .badge-archived { background: rgba(255,255,255,0.04); color: var(--text-mute); }
+.badge-synced { background: rgba(46, 204, 113, 0.16); color: #4ade80; gap: 5px; }
+.badge-unsynced { background: rgba(239, 68, 68, 0.14); color: #f87171; gap: 5px; }
 
 /* ---- Media grid ---- */
 .media-grid {

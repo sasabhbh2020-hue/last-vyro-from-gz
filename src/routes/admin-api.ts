@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { AppEnv } from '../lib/types'
 import { requireAdmin } from '../lib/admin-middleware'
+import { forwardToSheet, nowIso } from '../lib/sheet-sync'
 
 const adminApi = new Hono<AppEnv>()
 adminApi.use('/*', requireAdmin)
@@ -346,6 +347,76 @@ adminApi.delete('/feedback/:id', async (c) => {
   }
   await c.env.DB.prepare('DELETE FROM feedback WHERE id = ?').bind(id).run()
   return c.json({ success: true })
+})
+
+// Manually retry forwarding a feedback row to the Google Sheet (e.g. after
+// fixing the Apps Script deployment permissions).
+adminApi.post('/feedback/:id/resync', async (c) => {
+  const id = c.req.param('id')
+  const row = await c.env.DB.prepare(
+    'SELECT id, message, emoji, voice_url, name, email_phone FROM feedback WHERE id = ?'
+  )
+    .bind(id)
+    .first<{ id: number; message: string; emoji: string; voice_url: string | null; name: string; email_phone: string }>()
+  if (!row) return c.json({ error: 'Not found' }, 404)
+
+  const ok = await forwardToSheet(c.env, {
+    formType: 'feedback',
+    name: row.name || '',
+    emailPhone: row.email_phone || '',
+    message: row.voice_url ? `${row.message} [voice note: ${row.voice_url}]`.trim() : row.message,
+    rating: row.emoji || '',
+    dateTime: nowIso(),
+  })
+  if (ok) {
+    await c.env.DB.prepare('UPDATE feedback SET sheet_synced = 1 WHERE id = ?').bind(id).run()
+  }
+  return c.json({ success: ok })
+})
+
+// ============ Contact form messages ============
+adminApi.get('/contact', async (c) => {
+  const rows = await c.env.DB
+    .prepare('SELECT * FROM contact_messages ORDER BY created_at DESC LIMIT 500')
+    .all()
+  return c.json({ items: rows.results })
+})
+
+adminApi.put('/contact/:id/status', async (c) => {
+  const id = c.req.param('id')
+  const b = await c.req.json().catch(() => null)
+  const status = ['new', 'read', 'archived'].includes(b?.status) ? b.status : 'read'
+  await c.env.DB.prepare('UPDATE contact_messages SET status = ? WHERE id = ?').bind(status, id).run()
+  return c.json({ success: true })
+})
+
+adminApi.delete('/contact/:id', async (c) => {
+  await c.env.DB.prepare('DELETE FROM contact_messages WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ success: true })
+})
+
+// Manually retry forwarding a contact message to the Google Sheet.
+adminApi.post('/contact/:id/resync', async (c) => {
+  const id = c.req.param('id')
+  const row = await c.env.DB.prepare(
+    'SELECT id, name, email_phone, message FROM contact_messages WHERE id = ?'
+  )
+    .bind(id)
+    .first<{ id: number; name: string; email_phone: string; message: string }>()
+  if (!row) return c.json({ error: 'Not found' }, 404)
+
+  const ok = await forwardToSheet(c.env, {
+    formType: 'contact',
+    name: row.name,
+    emailPhone: row.email_phone,
+    message: row.message,
+    rating: '',
+    dateTime: nowIso(),
+  })
+  if (ok) {
+    await c.env.DB.prepare('UPDATE contact_messages SET sheet_synced = 1 WHERE id = ?').bind(id).run()
+  }
+  return c.json({ success: ok })
 })
 
 // ---- helper: swap sort_order with neighbor ----

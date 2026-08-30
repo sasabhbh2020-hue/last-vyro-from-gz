@@ -88,6 +88,7 @@
     { key: 'process', label: 'Process Steps', icon: 'fa-solid fa-route' },
     { key: 'social', label: 'Social Links', icon: 'fa-solid fa-share-nodes' },
     { key: 'media', label: 'Media Library', icon: 'fa-solid fa-photo-film' },
+    { key: 'contact', label: 'Contact Messages', icon: 'fa-solid fa-envelope-open-text' },
     { key: 'feedback', label: 'Feedback', icon: 'fa-solid fa-comment-dots' },
     { key: 'settings', label: 'Settings', icon: 'fa-solid fa-gear' },
   ];
@@ -138,6 +139,7 @@
       return '<button class="admin-nav-item ' + (state.tab === item.key ? 'active' : '') + '" data-tab="' + item.key + '">' +
         '<i class="' + item.icon + '"></i><span>' + item.label + '</span>' +
         (item.key === 'feedback' ? '<span class="admin-nav-badge" id="feedback-badge" style="display:none;">•</span>' : '') +
+        (item.key === 'contact' ? '<span class="admin-nav-badge" id="contact-badge" style="display:none;">•</span>' : '') +
         '</button>';
     }).join('');
 
@@ -161,6 +163,7 @@
 
     loadTab(state.tab);
     checkFeedbackBadge();
+    checkContactBadge();
   }
 
   async function checkFeedbackBadge() {
@@ -168,6 +171,15 @@
       var res = await apiGet('/feedback');
       var hasNew = (res.items || []).some(function (f) { return f.status === 'new'; });
       var badge = document.getElementById('feedback-badge');
+      if (badge) badge.style.display = hasNew ? 'inline-flex' : 'none';
+    } catch (e) {}
+  }
+
+  async function checkContactBadge() {
+    try {
+      var res = await apiGet('/contact');
+      var hasNew = (res.items || []).some(function (m) { return m.status === 'new'; });
+      var badge = document.getElementById('contact-badge');
       if (badge) badge.style.display = hasNew ? 'inline-flex' : 'none';
     } catch (e) {}
   }
@@ -185,6 +197,7 @@
         case 'process': await renderProcessTab(container); break;
         case 'social': await renderSocialTab(container); break;
         case 'media': await renderMediaTab(container); break;
+        case 'contact': await renderContactTab(container); break;
         case 'feedback': await renderFeedbackTab(container); break;
         case 'settings': await renderSettingsTab(container); break;
         default: container.innerHTML = '<p>Unknown tab</p>';
@@ -812,6 +825,12 @@
   }
 
   // ================= Feedback tab =================
+  function syncBadgeHtml(synced) {
+    return synced
+      ? '<span class="badge badge-synced" title="Saved to Google Sheet"><i class="fa-solid fa-cloud-arrow-up"></i> Synced</span>'
+      : '<span class="badge badge-unsynced" title="Not yet saved to Google Sheet"><i class="fa-solid fa-triangle-exclamation"></i> Not synced</span>';
+  }
+
   async function renderFeedbackTab(container) {
     var res = await apiGet('/feedback');
     var items = res.items || [];
@@ -820,20 +839,24 @@
       ? items.map(function (f) {
           var badgeClass = f.status === 'new' ? 'badge-new' : f.status === 'archived' ? 'badge-archived' : 'badge-read';
           var date = new Date(f.created_at).toLocaleString();
+          var who = [f.name, f.email_phone].filter(Boolean).join(' · ');
           return (
             '<div class="a-card" data-id="' + f.id + '" style="margin-bottom:14px;">' +
             '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">' +
             '<div>' +
             '<span class="badge ' + badgeClass + '">' + esc(f.status.toUpperCase()) + '</span> ' +
             (f.emoji ? '<span style="font-size:18px;">' + esc(f.emoji) + '</span> ' : '') +
+            syncBadgeHtml(!!f.sheet_synced) + ' ' +
             '<span style="color:#6f6a63;font-size:12px;">' + esc(date) + ' · ' + esc(f.lang.toUpperCase()) + '</span>' +
             '</div>' +
             '<div class="item-actions">' +
             (f.status !== 'read' ? '<button class="a-btn a-btn-sm mark-read-btn"><i class="fa-solid fa-eye"></i> Mark read</button>' : '') +
             (f.status !== 'archived' ? '<button class="a-btn a-btn-sm archive-btn"><i class="fa-solid fa-box-archive"></i> Archive</button>' : '') +
+            (!f.sheet_synced ? '<button class="a-btn a-btn-sm resync-btn"><i class="fa-solid fa-rotate"></i> Retry sync</button>' : '') +
             '<button class="a-btn a-btn-sm a-btn-danger delete-feedback-btn"><i class="fa-solid fa-trash"></i></button>' +
             '</div></div>' +
-            (f.message ? '<p style="margin-top:12px;font-size:14px;line-height:1.6;">' + esc(f.message) + '</p>' : '') +
+            (who ? '<p style="margin-top:10px;font-size:13px;color:#8f8a82;">' + esc(who) + '</p>' : '') +
+            (f.message ? '<p style="margin-top:8px;font-size:14px;line-height:1.6;">' + esc(f.message) + '</p>' : '') +
             (f.voice_url ? '<div class="audio-cell" style="margin-top:12px;"><audio controls src="' + esc(f.voice_url) + '"></audio></div>' : '') +
             '</div>'
           );
@@ -841,7 +864,7 @@
       : '<div class="empty-state"><i class="fa-solid fa-comment-dots"></i>No feedback received yet.</div>';
 
     container.innerHTML =
-      '<div class="admin-header"><div><h1>Feedback &amp; Suggestions</h1><p>Visitor feedback, emoji ratings and voice messages from the public site.</p></div></div>' +
+      '<div class="admin-header"><div><h1>Feedback &amp; Suggestions</h1><p>Visitor feedback, emoji ratings and voice messages from the public site. Every entry is also forwarded to your Google Sheet.</p></div></div>' +
       rowsHtml;
 
     container.querySelectorAll('[data-id]').forEach(function (card) {
@@ -849,6 +872,7 @@
       var markReadBtn = card.querySelector('.mark-read-btn');
       var archiveBtn = card.querySelector('.archive-btn');
       var deleteBtn = card.querySelector('.delete-feedback-btn');
+      var resyncBtn = card.querySelector('.resync-btn');
 
       if (markReadBtn) markReadBtn.addEventListener('click', async function () {
         await apiPut('/feedback/' + id + '/status', { status: 'read' });
@@ -860,12 +884,95 @@
         loadTab('feedback');
         checkFeedbackBadge();
       });
+      if (resyncBtn) resyncBtn.addEventListener('click', async function () {
+        resyncBtn.disabled = true;
+        try {
+          var r = await apiPost('/feedback/' + id + '/resync', {});
+          toast(r.success ? 'Synced to Google Sheet' : 'Sheet sync failed — check webhook URL/permissions', r.success ? 'success' : 'error');
+          loadTab('feedback');
+        } catch (err) {
+          toast(err.message, 'error');
+          resyncBtn.disabled = false;
+        }
+      });
       if (deleteBtn) deleteBtn.addEventListener('click', async function () {
         if (!confirm('Delete this feedback entry?')) return;
         await apiDelete('/feedback/' + id);
         toast('Deleted');
         loadTab('feedback');
         checkFeedbackBadge();
+      });
+    });
+  }
+
+  // ================= Contact Messages tab =================
+  async function renderContactTab(container) {
+    var res = await apiGet('/contact');
+    var items = res.items || [];
+
+    var rowsHtml = items.length
+      ? items.map(function (m) {
+          var badgeClass = m.status === 'new' ? 'badge-new' : m.status === 'archived' ? 'badge-archived' : 'badge-read';
+          var date = new Date(m.created_at).toLocaleString();
+          return (
+            '<div class="a-card" data-id="' + m.id + '" style="margin-bottom:14px;">' +
+            '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">' +
+            '<div>' +
+            '<span class="badge ' + badgeClass + '">' + esc(m.status.toUpperCase()) + '</span> ' +
+            syncBadgeHtml(!!m.sheet_synced) + ' ' +
+            '<span style="color:#6f6a63;font-size:12px;">' + esc(date) + ' · ' + esc((m.lang || 'en').toUpperCase()) + '</span>' +
+            '</div>' +
+            '<div class="item-actions">' +
+            (m.status !== 'read' ? '<button class="a-btn a-btn-sm mark-read-btn"><i class="fa-solid fa-eye"></i> Mark read</button>' : '') +
+            (m.status !== 'archived' ? '<button class="a-btn a-btn-sm archive-btn"><i class="fa-solid fa-box-archive"></i> Archive</button>' : '') +
+            (!m.sheet_synced ? '<button class="a-btn a-btn-sm resync-btn"><i class="fa-solid fa-rotate"></i> Retry sync</button>' : '') +
+            '<button class="a-btn a-btn-sm a-btn-danger delete-contact-btn"><i class="fa-solid fa-trash"></i></button>' +
+            '</div></div>' +
+            '<p style="margin-top:10px;font-size:14px;"><strong>' + esc(m.name) + '</strong> &middot; ' + esc(m.email_phone) + '</p>' +
+            '<p style="margin-top:8px;font-size:14px;line-height:1.6;">' + esc(m.message) + '</p>' +
+            '</div>'
+          );
+        }).join('')
+      : '<div class="empty-state"><i class="fa-solid fa-envelope-open-text"></i>No contact messages received yet.</div>';
+
+    container.innerHTML =
+      '<div class="admin-header"><div><h1>Contact Messages</h1><p>Messages submitted via the Contact form. Every entry is also forwarded to your Google Sheet.</p></div></div>' +
+      rowsHtml;
+
+    container.querySelectorAll('[data-id]').forEach(function (card) {
+      var id = card.getAttribute('data-id');
+      var markReadBtn = card.querySelector('.mark-read-btn');
+      var archiveBtn = card.querySelector('.archive-btn');
+      var deleteBtn = card.querySelector('.delete-contact-btn');
+      var resyncBtn = card.querySelector('.resync-btn');
+
+      if (markReadBtn) markReadBtn.addEventListener('click', async function () {
+        await apiPut('/contact/' + id + '/status', { status: 'read' });
+        loadTab('contact');
+        checkContactBadge();
+      });
+      if (archiveBtn) archiveBtn.addEventListener('click', async function () {
+        await apiPut('/contact/' + id + '/status', { status: 'archived' });
+        loadTab('contact');
+        checkContactBadge();
+      });
+      if (resyncBtn) resyncBtn.addEventListener('click', async function () {
+        resyncBtn.disabled = true;
+        try {
+          var r = await apiPost('/contact/' + id + '/resync', {});
+          toast(r.success ? 'Synced to Google Sheet' : 'Sheet sync failed — check webhook URL/permissions', r.success ? 'success' : 'error');
+          loadTab('contact');
+        } catch (err) {
+          toast(err.message, 'error');
+          resyncBtn.disabled = false;
+        }
+      });
+      if (deleteBtn) deleteBtn.addEventListener('click', async function () {
+        if (!confirm('Delete this contact message?')) return;
+        await apiDelete('/contact/' + id);
+        toast('Deleted');
+        loadTab('contact');
+        checkContactBadge();
       });
     });
   }

@@ -152,6 +152,8 @@
     });
 
     var messageEl = document.getElementById('feedback-message');
+    var nameEl = document.getElementById('feedback-name');
+    var contactEl = document.getElementById('feedback-contact');
     var recordBtn = document.getElementById('voice-record-btn');
     var voiceTimer = document.getElementById('voice-timer');
     var voicePreview = document.getElementById('voice-preview');
@@ -291,6 +293,8 @@
             lang: currentLang,
             voiceR2Key: voiceR2Key,
             voiceUrl: voiceUrl,
+            name: nameEl ? nameEl.value.trim() : '',
+            emailPhone: contactEl ? contactEl.value.trim() : '',
           }),
         });
 
@@ -311,6 +315,61 @@
       } finally {
         submitBtn.disabled = false;
         submitBtn.innerHTML = originalHtml;
+      }
+    });
+  }
+
+  // ================= Contact form =================
+  var contactForm = document.getElementById('contact-form');
+  if (contactForm) {
+    var contactNameEl = document.getElementById('contact-name');
+    var contactEmailPhoneEl = document.getElementById('contact-emailphone');
+    var contactMessageEl = document.getElementById('contact-message');
+    var contactSubmitBtn = document.getElementById('contact-submit-btn');
+    var contactThanksEl = document.getElementById('contact-thanks');
+
+    contactForm.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      var name = contactNameEl ? contactNameEl.value.trim() : '';
+      var emailPhone = contactEmailPhoneEl ? contactEmailPhoneEl.value.trim() : '';
+      var message = contactMessageEl ? contactMessageEl.value.trim() : '';
+
+      if (!name || !emailPhone || !message) {
+        alert(currentLang === 'ar' ? 'يرجى تعبئة الاسم والبريد/الهاتف والرسالة.' : 'Please fill in your name, email/phone, and message.');
+        return;
+      }
+
+      contactSubmitBtn.disabled = true;
+      var originalHtml = contactSubmitBtn.innerHTML;
+      contactSubmitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> ...';
+
+      try {
+        var res = await fetch('/api/contact', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: name,
+            emailPhone: emailPhone,
+            message: message,
+            lang: currentLang,
+          }),
+        });
+
+        if (res.ok) {
+          contactForm.reset();
+          if (contactThanksEl) {
+            contactThanksEl.hidden = false;
+            setTimeout(function () { contactThanksEl.hidden = true; }, 6000);
+          }
+        } else {
+          var data = await res.json().catch(function () { return {}; });
+          alert(data.error || (currentLang === 'ar' ? 'حدث خطأ ما. حاول مرة أخرى.' : 'Something went wrong. Please try again.'));
+        }
+      } catch (err) {
+        alert(currentLang === 'ar' ? 'حدث خطأ ما. حاول مرة أخرى.' : 'Something went wrong. Please try again.');
+      } finally {
+        contactSubmitBtn.disabled = false;
+        contactSubmitBtn.innerHTML = originalHtml;
       }
     });
   }
